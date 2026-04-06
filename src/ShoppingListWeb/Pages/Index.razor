@@ -1,0 +1,157 @@
+@page "/"
+@using ShoppingListWeb.Shared
+@using ShoppingListWeb.Services
+@inject ShoppingApiService Api
+
+<PageTitle>Alışveriş Listesi</PageTitle>
+
+<div class="container">
+
+    <div class="header">
+        <h1>Alışveriş Listesi</h1>
+        <p class="subtitle">@GetSubtitle()</p>
+    </div>
+
+    <div class="stats">
+        <div class="stat">
+            <span class="stat-num">@_items.Count</span>
+            <span class="stat-lbl">Toplam</span>
+        </div>
+        <div class="stat">
+            <span class="stat-num blue">@_items.Count(i => !i.IsPurchased)</span>
+            <span class="stat-lbl">Alınacak</span>
+        </div>
+        <div class="stat">
+            <span class="stat-num green">@_items.Count(i => i.IsPurchased)</span>
+            <span class="stat-lbl">Alındı</span>
+        </div>
+    </div>
+
+    <div class="add-card">
+        <p class="card-label">Yeni ürün ekle</p>
+        <div class="add-row">
+            <input class="inp-main" placeholder="Ürün adı"
+                   @bind="_newName" @bind:event="oninput"
+                   @onkeydown="HandleKeyDown" />
+            <input class="inp-short" type="number" min="1" placeholder="Miktar"
+                   @bind="_newQty" />
+            <input class="inp-short" placeholder="Birim"
+                   @bind="_newUnit" />
+            <button class="btn-add" @onclick="AddItem" disabled="@_loading">
+                @(_loading ? "..." : "+ Ekle")
+            </button>
+        </div>
+        @if (!string.IsNullOrEmpty(_errorMsg))
+        {
+            <p class="error-msg">@_errorMsg</p>
+        }
+    </div>
+
+    <div class="filters">
+        <button class="filter-btn @(_filter == "all"     ? "active" : "")" @onclick='() => _filter = "all"'>Tümü</button>
+        <button class="filter-btn @(_filter == "pending" ? "active" : "")" @onclick='() => _filter = "pending"'>Alınacak</button>
+        <button class="filter-btn @(_filter == "done"    ? "active" : "")" @onclick='() => _filter = "done"'>Alındı</button>
+    </div>
+
+    <div class="search-wrap">
+        <span class="search-icon">&#9906;</span>
+        <input class="search-inp" placeholder="Ürün ara..."
+               @bind="_search" @bind:event="oninput" />
+    </div>
+
+    @if (_loading && !_items.Any())
+    {
+        <div class="empty">Yükleniyor...</div>
+    }
+    else
+    {
+        var visible = GetVisible();
+        <div class="item-list">
+            @if (!visible.Any())
+            {
+                <div class="empty">Ürün bulunamadı</div>
+            }
+            else
+            {
+                @foreach (var item in visible)
+                {
+                    <div class="item @(item.IsPurchased ? "done" : "")">
+                        <button class="check @(item.IsPurchased ? "checked" : "")"
+                                @onclick="() => Toggle(item.Id)">
+                            @(item.IsPurchased ? "✓" : "")
+                        </button>
+                        <span class="item-name">@item.Name</span>
+                        <span class="item-qty">@item.Quantity @item.Unit</span>
+                        <button class="del-btn" @onclick="() => Delete(item.Id)">✕</button>
+                    </div>
+                }
+            }
+        </div>
+
+        @if (_items.Any(i => i.IsPurchased))
+        {
+            <button class="clear-btn" @onclick="ClearPurchased">
+                Alınanları temizle (@_items.Count(i => i.IsPurchased))
+            </button>
+        }
+    }
+</div>
+
+@code {
+    private List<ShoppingItemDto> _items = new();
+    private string _newName = "";
+    private int _newQty = 1;
+    private string _newUnit = "";
+    private string _filter = "all";
+    private string _search = "";
+    private string _errorMsg = "";
+    private bool _loading = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadItems();
+    }
+
+    private async Task LoadItems()
+    {
+        _loading = true;
+        _items = await Api.GetAllAsync();
+        _loading = false;
+    }
+
+    private async Task AddItem()
+    {
+        if (string.IsNullOrWhiteSpace(_newName)) { _errorMsg = "Ürün adı boş olamaz."; return; }
+        if (_newQty <= 0) { _errorMsg = "Miktar 0'dan büyük olmalı."; return; }
+        _errorMsg = "";
+        _loading = true;
+        await Api.AddItemAsync(new CreateShoppingItemDto { Name = _newName, Quantity = _newQty, Unit = _newUnit });
+        _newName = ""; _newQty = 1; _newUnit = "";
+        await LoadItems();
+    }
+
+    private async Task Toggle(int id) { await Api.ToggleAsync(id); await LoadItems(); }
+    private async Task Delete(int id) { await Api.DeleteAsync(id); await LoadItems(); }
+    private async Task ClearPurchased() { await Api.ClearPurchasedAsync(); await LoadItems(); }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await AddItem();
+    }
+
+    private List<ShoppingItemDto> GetVisible()
+    {
+        var q = _items.AsEnumerable();
+        if (_filter == "pending") q = q.Where(i => !i.IsPurchased);
+        if (_filter == "done")    q = q.Where(i => i.IsPurchased);
+        if (!string.IsNullOrWhiteSpace(_search))
+            q = q.Where(i => i.Name.Contains(_search, StringComparison.OrdinalIgnoreCase));
+        return q.ToList();
+    }
+
+    private string GetSubtitle()
+    {
+        var pending = _items.Count(i => !i.IsPurchased);
+        return pending > 0 ? $"{pending} ürün bekliyor" : "Tüm ürünler alındı!";
+    }
+}
